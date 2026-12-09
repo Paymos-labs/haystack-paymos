@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - name: Install package and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+      - name: Compile check
+        run: python -m compileall -q src tests examples
+      - name: Verify real Haystack is installed
+        run: python -c "import haystack; print('haystack-ai', haystack.__version__)"
+      - name: Run pytest suite
+        run: pytest -v
+      - name: Build and verify distributions
+        run: |
+          python -m build
+          python -m twine check dist/*
+      - name: Smoke test built wheel in isolation
+        run: |
+          EXPECTED_VERSION=$(python -c "import pathlib, re; m = re.search(r'^version\s*=\s*\"([^\"]+)\"', pathlib.Path('pyproject.toml').read_text(encoding='utf-8'), re.M); assert m; print(m.group(1))")
+          python -m venv /tmp/paymos-haystack-smoke
+          /tmp/paymos-haystack-smoke/bin/python -m pip install --disable-pip-version-check dist/*.whl
+          cd /tmp
+          /tmp/paymos-haystack-smoke/bin/python -c "import importlib.metadata, paymos_haystack; expected = '${EXPECTED_VERSION}'; assert paymos_haystack.__version__ == expected; assert importlib.metadata.version('paymos-haystack') == expected"
